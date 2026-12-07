@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import generics, viewsets
 from rest_framework.permissions import IsAuthenticated
@@ -73,7 +74,9 @@ class CourseViewSet(OwnerQuerysetMixin, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         course = serializer.save()
-        send_course_update_notification.delay(course.pk)
+        transaction.on_commit(
+            lambda course_id=course.pk: send_course_update_notification.delay(course_id)
+        )
 
 
 class MaterialCreateAPIView(generics.CreateAPIView):
@@ -117,7 +120,11 @@ class MaterialUpdateAPIView(OwnerQuerysetMixin, generics.UpdateAPIView):
         # Уведомляем подписчиков, только если курс не обновлялся более 4 часов
         if now - course.updated_at > timedelta(hours=4):
             Course.objects.filter(pk=course.pk).update(updated_at=now)
-            send_course_update_notification.delay(course.pk)
+            transaction.on_commit(
+                lambda course_id=course.pk: send_course_update_notification.delay(
+                    course_id
+                )
+            )
 
 
 class MaterialDestroyAPIView(OwnerQuerysetMixin, generics.DestroyAPIView):
