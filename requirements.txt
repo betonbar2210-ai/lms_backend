@@ -15,6 +15,10 @@ PyYAML==6.0.3
 # Celery & broker
 celery==5.6.3
 redis==8.1.0
+
+# Production server / static files
+gunicorn==23.0.0
+whitenoise==6.9.0
 # Пул для запуска воркера на Windows (celery -A config worker -l info -P eventlet)
 eventlet==0.41.3
 

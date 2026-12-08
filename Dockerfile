@@ -1,18 +1,21 @@
-# Указываем базовый образ
-FROM python:3.14
+# Базовый образ Python
+FROM python:3.14-slim
 
-# Устанавливаем рабочую директорию в контейнере
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Рабочая директория в контейнере
 WORKDIR /app
 
-# Копируем файл с зависимостями и устанавливаем их
+# Зависимости устанавливаем отдельным слоем — быстрее пересборка
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Копируем остальные файлы проекта в контейнер
+# Остальные файлы проекта
 COPY . .
 
-# Открываем порт 8000 для взаимодействия с приложением
+# Порт приложения
 EXPOSE 8000
 
-# Определяем команду для запуска приложения
-CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+# Production-сервер
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000"]

@@ -209,11 +209,15 @@ isort users materials config
    Для локального запуска без Docker используйте `DATABASE_HOST=127.0.0.1`
    и `redis://127.0.0.1:6379/0`.
 
-2. Соберите и запустите сервисы (миграции выполняются автоматически при старте `web`):
+2. Соберите и запустите сервисы:
 
    ```bash
    docker compose up --build
    ```
+
+   Исходный код копируется в образ при сборке — bind-mount каталога проекта
+   не используется. При старте `web` автоматически выполняются `migrate` и
+   `collectstatic`, после чего приложение обслуживает Gunicorn.
 
 3. Приложение доступно на http://127.0.0.1:8000/, Swagger — на
    http://127.0.0.1:8000/docs/.
@@ -242,6 +246,6 @@ isort users materials config
 |---|---|---|
 | `db` | PostgreSQL 16, данные в томе `db_data` | `expose: 5432` |
 | `redis` | брокер и backend Celery, данные в томе `redis_data` | `expose: 6379` |
-| `web` | Django (`migrate` + `runserver`) | `8000:8000` |
+| `web` | Django (`migrate` + `collectstatic` + Gunicorn) | `8000:8000` |
 | `celery` | воркер Celery | внутренний |
 | `celery-beat` | планировщик периодических задач | внутренний |

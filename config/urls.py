@@ -2,10 +2,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic import RedirectView
 from drf_spectacular.views import (SpectacularAPIView, SpectacularRedocView,
                                    SpectacularSwaggerView)
 
 urlpatterns = [
+    path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
     path("admin/", admin.site.urls),
     path("courses/", include("materials.urls", namespace="courses")),
     path("users/", include("users.urls", namespace="users")),
