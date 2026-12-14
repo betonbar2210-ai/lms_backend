@@ -1,9 +1,12 @@
+name: Django CI/CD
+
 on: [push, pull_request]
 
 jobs:
   test:
     name: Run Tests
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:16
@@ -44,13 +47,29 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # 🔥 КЛЮЧЕВОЙ ШАГ: создаём .env с ПРАВИЛЬНЫМИ именами переменных
+      - name: Create .env file
+        run: |
+          cat > .env << EOF
+          DEBUG=False
+          SECRET_KEY=django-insecure-test-key-for-ci-only-1234567890
+          DATABASE_NAME=lmsbackend
+          DATABASE_USER=postgres
+          DATABASE_PASSWORD=1010
+          DATABASE_HOST=db
+          DATABASE_PORT=5432
+          REDIS_URL=redis://localhost:6379/0
+          EOF
+          echo "✅ .env file created:"
+          cat .env
+
       - name: Run migrations
         env:
-          DB_HOST: db
-          DB_PORT: 5432
-          DB_NAME: lmsbackend
-          DB_USER: postgres
-          DB_PASSWORD: 1010
+          DATABASE_NAME: lmsbackend
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: 1010
+          DATABASE_HOST: db
+          DATABASE_PORT: 5432
           SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
           REDIS_URL: redis://localhost:6379/0
           DEBUG: False
@@ -58,11 +77,11 @@ jobs:
 
       - name: Run tests
         env:
-          DB_HOST: localhost
-          DB_PORT: 5432
-          DB_NAME: lmsbackend
-          DB_USER: postgres
-          DB_PASSWORD: 1010
+          DATABASE_NAME: lmsbackend
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: 1010
+          DATABASE_HOST: db
+          DATABASE_PORT: 5432
           SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
           REDIS_URL: redis://localhost:6379/0
           DEBUG: False
