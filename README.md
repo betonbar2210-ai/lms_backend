@@ -212,16 +212,18 @@ isort users materials config
 2. Запустите все сервисы одной командой:
 
    ```bash
-   docker compose up -d
+   docker compose up -d --build
    ```
 
-   Compose скачает готовый образ `gluyki/lms_backend:latest` с Docker Hub.
-   При старте `web` автоматически выполняются `migrate` и `collectstatic`,
-   после чего приложение обслуживает Gunicorn.
-   Если нужно собрать образ локально:
+   Compose соберёт образ из `Dockerfile` и запустит `nginx`, `db`, `redis`,
+   `web`, `celery` и `celery-beat`. При старте `web` автоматически выполняются
+   `migrate` и `collectstatic`, после чего приложение обслуживает Gunicorn.
+
+   На сервере образ не собирается, а скачивается готовым из Docker Hub:
 
    ```bash
-   docker build -t gluyki/lms_backend:latest .
+   docker compose pull
+   docker compose up -d
    ```
 
 3. Приложение доступно на http://127.0.0.1/ (через nginx), Swagger — на
