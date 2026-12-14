@@ -28,5 +28,3 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 
 # Production-сервер
 CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "2"]
-# Production-сервер
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000"]
