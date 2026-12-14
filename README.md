@@ -34,7 +34,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Скопируйте `.env.example` в `.env` и заполните переменные:
+Скопируйте `.env.example` в `.env` и заполните переменные (полный список — в `.env.example`):
 
 ```dotenv
 DATABASE_NAME=...
@@ -47,10 +47,25 @@ SECRET_KEY=...
 DEBUG=True
 ALLOWED_HOSTS=127.0.0.1,localhost
 
-# Ключ из https://dashboard.stripe.com/test/apikeys (начинается с sk_test_)
+# Stripe (ключ начинается с sk_test_)
 STRIPE_TEST_KEY=sk_test_...
-# Валюта цен Stripe
 STRIPE_CURRENCY=rub
+
+# Celery / Redis
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/0
+
+# Email / SMTP
+# Для разработки по умолчанию используется консольный backend (письма выводятся в лог).
+# Для реальной отправки укажите SMTP-настройки:
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+EMAIL_HOST_USER=...
+EMAIL_HOST_PASSWORD=...
+DEFAULT_FROM_EMAIL=noreply@lms.local
 ```
 
 Примените миграции и запустите сервер:
@@ -125,6 +140,34 @@ Content-Type: application/json
 уже получил оплату. Для production-сценария нужен webhook на
 `checkout.session.completed` с проверкой подписи (`stripe.Webhook.construct_event`).
 
+## Celery
+
+В проекте настроен Celery с брокером Redis (`config/celery.py`, настройки в
+`config/settings.py`). Для работы нужен запущенный Redis.
+
+Запуск воркера:
+
+```bash
+# Linux / macOS
+celery -A config worker -l info
+
+# Windows (prefork недоступен, используется eventlet)
+celery -A config worker -l info -P eventlet
+```
+
+Проверка, что Celery видит задачи:
+
+```bash
+celery -A config inspect registered
+```
+
+Для быстрой проверки конфигурации без Redis можно вызвать тестовую задачу в
+eager-режиме:
+
+```bash
+python manage.py shell -c "from config.celery import debug_task; from django.conf import settings; settings.CELERY_TASK_ALWAYS_EAGER=True; debug_task.delay()"
+```
+
 ## Тесты
 
 ```bash
@@ -142,3 +185,67 @@ python manage.py test
 black users materials config
 isort users materials config
 ```
+
+## Запуск через Docker Compose
+
+`docker-compose.yml` поднимает PostgreSQL, Redis, Django и Celery (worker + beat).
+Наружу опубликован только `web`; база и Redis доступны лишь внутри сети Compose
+через `expose`.
+
+1. Создайте `.env` на основе примера:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Для Docker в `.env` должны быть:
+
+   ```dotenv
+   DATABASE_HOST=db
+   CELERY_BROKER_URL=redis://redis:6379/0
+   CELERY_RESULT_BACKEND=redis://redis:6379/0
+   ```
+
+   Для локального запуска без Docker используйте `DATABASE_HOST=127.0.0.1`
+   и `redis://127.0.0.1:6379/0`.
+
+2. Соберите и запустите сервисы:
+
+   ```bash
+   docker compose up --build
+   ```
+
+   Исходный код копируется в образ при сборке — bind-mount каталога проекта
+   не используется. При старте `web` автоматически выполняются `migrate` и
+   `collectstatic`, после чего приложение обслуживает Gunicorn.
+
+3. Приложение доступно на http://127.0.0.1:8000/, Swagger — на
+   http://127.0.0.1:8000/docs/.
+
+4. Создайте суперпользователя в отдельном терминале:
+
+   ```bash
+   docker compose exec web python manage.py createsuperuser
+   ```
+
+5. Остановите сервисы:
+
+   ```bash
+   docker compose down
+   ```
+
+   Удалить данные томов (БД, Redis, статика, медиа):
+
+   ```bash
+   docker compose down -v
+   ```
+
+### Состав сервисов
+
+| Сервис | Назначение | Порты |
+|---|---|---|
+| `db` | PostgreSQL 16, данные в томе `db_data` | `expose: 5432` |
+| `redis` | брокер и backend Celery, данные в томе `redis_data` | `expose: 6379` |
+| `web` | Django (`migrate` + `collectstatic` + Gunicorn) | `8000:8000` |
+| `celery` | воркер Celery | внутренний |
+| `celery-beat` | планировщик периодических задач | внутренний |

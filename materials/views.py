@@ -1,3 +1,7 @@
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import generics, viewsets
 from rest_framework.permissions import IsAuthenticated
 
@@ -8,6 +12,7 @@ from materials.serializers import (
     CourseSerializer,
     MaterialSerializer,
 )
+from materials.tasks import send_course_update_notification
 from users.permissions import IsNotModerator, IsOwnerOrModerator, is_moderator
 
 
@@ -70,6 +75,12 @@ class CourseViewSet(OwnerQuerysetMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 
+    def perform_update(self, serializer):
+        course = serializer.save()
+        transaction.on_commit(
+            lambda course_id=course.pk: send_course_update_notification.delay(course_id)
+        )
+
 
 class MaterialCreateAPIView(generics.CreateAPIView):
     """Создание Материала"""
@@ -104,6 +115,19 @@ class MaterialUpdateAPIView(OwnerQuerysetMixin, generics.UpdateAPIView):
     serializer_class = MaterialSerializer
     queryset = Material.objects.select_related("owner").all()
     permission_classes = [IsAuthenticated, IsOwnerOrModerator]
+
+    def perform_update(self, serializer):
+        material = serializer.save()
+        course = material.course
+        now = timezone.now()
+        # Уведомляем подписчиков, только если курс не обновлялся более 4 часов
+        if now - course.updated_at > timedelta(hours=4):
+            Course.objects.filter(pk=course.pk).update(updated_at=now)
+            transaction.on_commit(
+                lambda course_id=course.pk: send_course_update_notification.delay(
+                    course_id
+                )
+            )
 
 
 class MaterialDestroyAPIView(OwnerQuerysetMixin, generics.DestroyAPIView):

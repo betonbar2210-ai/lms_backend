@@ -1,0 +1,199 @@
+name: Django CI/CD
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  # ============================================
+  # JOB 1: Тесты
+  # ============================================
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: lmsbackend
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: 1010
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create .env file
+        run: |
+          cat > .env << EOF
+          DEBUG=False
+          SECRET_KEY=${{ secrets.SECRET_KEY }}
+          DATABASE_NAME=lmsbackend
+          DATABASE_USER=postgres
+          DATABASE_PASSWORD=1010
+          DATABASE_HOST=localhost
+          DATABASE_PORT=5432
+          REDIS_URL=redis://localhost:6379/0
+          EOF
+
+      - name: Run migrations
+        env:
+          DATABASE_NAME: lmsbackend
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: 1010
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          DEBUG: False
+        run: python manage.py migrate
+
+      - name: Run tests
+        env:
+          DATABASE_NAME: lmsbackend
+          DATABASE_USER: postgres
+          DATABASE_PASSWORD: 1010
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          DEBUG: False
+        run: python manage.py test
+
+  # ============================================
+  # JOB 2: Lint
+  # ============================================
+  lint:
+    name: Run Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install lint dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install black==26.10.0 isort==9.0.2
+
+      - name: Check formatting with black
+        run: black --check users materials config
+
+      - name: Check import order with isort
+        run: isort --check-only users materials config
+
+  # ============================================
+  # JOB 3: Сборка Docker-образа и публикация в Docker Hub
+  # ============================================
+  build:
+    name: Build and Push Docker Image
+    needs: [test, lint]  # after tests and lint
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Log in to Docker Hub
+        run: echo "${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}" | docker login -u "${{ secrets.DOCKER_HUB_USERNAME }}" --password-stdin
+
+      - name: Build Docker image
+        run: docker build -t ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }} .
+
+      - name: Tag as latest
+        run: docker tag ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }} ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+
+      - name: Push Docker image to Docker Hub
+        run: |
+          docker push ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }}
+          docker push ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+
+  # ============================================
+  # JOB 4: Деплой на сервер (скачивает готовый образ)
+  # ============================================
+  deploy:
+    name: Deploy to Production
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ===== НОВЫЙ ШАГ: Копирование файлов на сервер =====
+      - name: Copy docker-compose.yml and nginx.conf to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          source: "docker-compose.yml,nginx/nginx.conf"
+          target: "~/lms_backend/"
+          strip_components: 0
+          overwrite: true
+
+      # ===== ШАГ: Деплой =====
+      - name: Deploy to server via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          script: |
+            cd ~/lms_backend
+            
+            # Логинимся в Docker Hub
+            echo "${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}" | docker login -u "${{ secrets.DOCKER_HUB_USERNAME }}" --password-stdin
+            
+            # Скачиваем готовый образ
+            docker pull ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+            
+            # Перезапускаем контейнеры с новыми конфигами
+            docker-compose down
+            docker-compose up -d
+            
+            sleep 10
+            docker-compose ps
+            docker-compose exec -T web python manage.py migrate --noinput
+            docker-compose exec -T web python manage.py collectstatic --noinput
+            
+            echo "✅ Deployment completed successfully!"

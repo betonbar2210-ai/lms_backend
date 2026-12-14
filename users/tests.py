@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,10 +8,12 @@ from django.contrib.auth.models import Group
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from materials.models import Course, Material
 from users.models import Payments, Subscriptions, User
+from users.tasks import deactivate_inactive_users
 
 
 class UserPermissionTests(APITestCase):
@@ -637,3 +640,83 @@ class StripePaymentTests(APITestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "canceled")
+
+
+class DeactivateInactiveUsersTaskTests(TestCase):
+    def setUp(self):
+        self.old_login = timezone.now() - timedelta(days=40)
+        self.recent_login = timezone.now() - timedelta(days=10)
+
+    def _create_user(self, email, **kwargs):
+        user = User.objects.create_user(email=email, password="pass12345", **kwargs)
+        return user
+
+    def test_deactivates_users_inactive_for_more_than_month(self):
+        user = self._create_user("old@example.com")
+        User.objects.filter(pk=user.pk).update(last_login=self.old_login)
+
+        result = deactivate_inactive_users()
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+        self.assertIn("1", result)
+
+    def test_does_not_deactivate_recently_active_users(self):
+        user = self._create_user("recent@example.com")
+        User.objects.filter(pk=user.pk).update(last_login=self.recent_login)
+
+        deactivate_inactive_users()
+
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+
+    def test_does_not_deactivate_users_who_never_logged_in(self):
+        user = self._create_user("never@example.com")
+        self.assertIsNone(user.last_login)
+
+        deactivate_inactive_users()
+
+        user.refresh_from_db()
+        self.assertTrue(user.is_active)
+
+    def test_does_not_deactivate_staff_and_superusers(self):
+        staff = self._create_user("staff-old@example.com", is_staff=True)
+        superuser = self._create_user("super-old@example.com", is_superuser=True)
+        User.objects.filter(pk__in=[staff.pk, superuser.pk]).update(
+            last_login=self.old_login
+        )
+
+        deactivate_inactive_users()
+
+        staff.refresh_from_db()
+        superuser.refresh_from_db()
+        self.assertTrue(staff.is_active)
+        self.assertTrue(superuser.is_active)
+
+    def test_does_not_change_already_inactive_users(self):
+        user = self._create_user("already-inactive@example.com", is_active=False)
+        User.objects.filter(pk=user.pk).update(last_login=self.old_login)
+
+        result = deactivate_inactive_users()
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_active)
+        self.assertIn("0", result)
+
+    def test_deactivates_only_eligible_users_in_batch(self):
+        old_user = self._create_user("batch-old@example.com")
+        recent_user = self._create_user("batch-recent@example.com")
+        staff_user = self._create_user("batch-staff@example.com", is_staff=True)
+        User.objects.filter(pk=old_user.pk).update(last_login=self.old_login)
+        User.objects.filter(pk=recent_user.pk).update(last_login=self.recent_login)
+        User.objects.filter(pk=staff_user.pk).update(last_login=self.old_login)
+
+        result = deactivate_inactive_users()
+
+        old_user.refresh_from_db()
+        recent_user.refresh_from_db()
+        staff_user.refresh_from_db()
+        self.assertFalse(old_user.is_active)
+        self.assertTrue(recent_user.is_active)
+        self.assertTrue(staff_user.is_active)
+        self.assertIn("1", result)
