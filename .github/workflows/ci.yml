@@ -56,7 +56,7 @@ jobs:
           DATABASE_NAME=lmsbackend
           DATABASE_USER=postgres
           DATABASE_PASSWORD=1010
-          DATABASE_HOST=db
+          DATABASE_HOST=localhost
           DATABASE_PORT=5432
           REDIS_URL=redis://localhost:6379/0
           EOF
@@ -68,7 +68,7 @@ jobs:
           DATABASE_NAME: lmsbackend
           DATABASE_USER: postgres
           DATABASE_PASSWORD: 1010
-          DATABASE_HOST: db
+          DATABASE_HOST: localhost
           DATABASE_PORT: 5432
           SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
           REDIS_URL: redis://localhost:6379/0
@@ -80,7 +80,7 @@ jobs:
           DATABASE_NAME: lmsbackend
           DATABASE_USER: postgres
           DATABASE_PASSWORD: 1010
-          DATABASE_HOST: db
+          DATABASE_HOST: localhost
           DATABASE_PORT: 5432
           SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
           REDIS_URL: redis://localhost:6379/0
