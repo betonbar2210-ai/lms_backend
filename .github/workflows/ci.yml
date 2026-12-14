@@ -128,3 +128,4 @@ jobs:
             docker compose exec -T web python manage.py collectstatic --noinput
             
             echo "✅ Deployment completed successfully!"
+
