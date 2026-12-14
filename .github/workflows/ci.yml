@@ -46,7 +46,7 @@ jobs:
 
       - name: Run migrations
         env:
-          DB_HOST: localhost
+          DB_HOST: db
           DB_PORT: 5432
           DB_NAME: lmsbackend
           DB_USER: postgres
