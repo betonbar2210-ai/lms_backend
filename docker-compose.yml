@@ -39,7 +39,7 @@ services:
       retries: 10
 
   web:
-    image: gluyki:lms_backend:latest
+    image: gluyki/lms_backend:latest
     command: >
       sh -c "python manage.py migrate &&
              python manage.py collectstatic --noinput &&
@@ -58,7 +58,7 @@ services:
         condition: service_healthy
 
   celery:
-    image: gluyki:lms_backend:latest
+    image: gluyki/lms_backend:latest
     command: celery -A config worker -l info
     env_file:
       - .env
@@ -69,7 +69,7 @@ services:
         condition: service_healthy
 
   celery-beat:
-    image: gluyki:lms_backend:latest
+    image: gluyki/lms_backend:latest
     command: celery -A config beat -l info
     env_file:
       - .env
