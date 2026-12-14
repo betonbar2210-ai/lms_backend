@@ -20,6 +20,11 @@ jobs:
         pip install -r requirements.txt
 
     - name: Run migrations
+      env:
+        DATABASE_URL: postgres://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
+        REDIS_URL: redis://localhost:6379/0
+        SECRET_KEY: dummy-ci-secret-key-for-testing-only
+        DEBUG: False
       run: python manage.py migrate
 
     - name: Run tests
