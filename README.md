@@ -188,9 +188,9 @@ isort users materials config
 
 ## Запуск через Docker Compose
 
-`docker-compose.yml` поднимает PostgreSQL, Redis, Django и Celery (worker + beat).
-Наружу опубликован только `web`; база и Redis доступны лишь внутри сети Compose
-через `expose`.
+`docker-compose.yml` поднимает PostgreSQL, Redis, Django, Celery (worker + beat) и nginx.
+Наружу опубликован только nginx (порт 80); `web` доступен внутри сети Compose через
+`expose`, а база и Redis — только внутри сети.
 
 1. Создайте `.env` на основе примера:
 
@@ -209,18 +209,25 @@ isort users materials config
    Для локального запуска без Docker используйте `DATABASE_HOST=127.0.0.1`
    и `redis://127.0.0.1:6379/0`.
 
-2. Соберите и запустите сервисы:
+2. Запустите все сервисы одной командой:
 
    ```bash
-   docker compose up --build
+   docker compose up -d --build
    ```
 
-   Исходный код копируется в образ при сборке — bind-mount каталога проекта
-   не используется. При старте `web` автоматически выполняются `migrate` и
-   `collectstatic`, после чего приложение обслуживает Gunicorn.
+   Compose соберёт образ из `Dockerfile` и запустит `nginx`, `db`, `redis`,
+   `web`, `celery` и `celery-beat`. При старте `web` автоматически выполняются
+   `migrate` и `collectstatic`, после чего приложение обслуживает Gunicorn.
 
-3. Приложение доступно на http://127.0.0.1:8000/, Swagger — на
-   http://127.0.0.1:8000/docs/.
+   На сервере образ не собирается, а скачивается готовым из Docker Hub:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+3. Приложение доступно на http://127.0.0.1/ (через nginx), Swagger — на
+   http://127.0.0.1/docs/.
 
 4. Создайте суперпользователя в отдельном терминале:
 
@@ -244,8 +251,86 @@ isort users materials config
 
 | Сервис | Назначение | Порты |
 |---|---|---|
+| `nginx` | reverse proxy: отдаёт статику/медиа и проксирует запросы в `web` | `80:80` |
 | `db` | PostgreSQL 16, данные в томе `db_data` | `expose: 5432` |
 | `redis` | брокер и backend Celery, данные в томе `redis_data` | `expose: 6379` |
-| `web` | Django (`migrate` + `collectstatic` + Gunicorn) | `8000:8000` |
+| `web` | Django (`migrate` + `collectstatic` + Gunicorn) | `expose: 8000` |
 | `celery` | воркер Celery | внутренний |
 | `celery-beat` | планировщик периодических задач | внутренний |
+
+## Деплой
+
+### CI/CD (GitHub Actions)
+
+Workflow `.github/workflows/ci_cd.yml` состоит из этапов:
+
+1. **test** — `python manage.py migrate` + `python manage.py test` на PostgreSQL 16 и Redis.
+2. **lint** — `black --check` и `isort --check-only` (конфигурация в `pyproject.toml`).
+3. **build** — сборка Docker-образа и публикация в Docker Hub (`:<sha>` и `:latest`).
+4. **deploy** — копирование `docker-compose.yml` и `nginx/nginx.conf` на сервер,
+   `docker pull`, перезапуск контейнеров, `migrate` и `collectstatic`.
+
+`build` и `deploy` запускаются только при push в `main`/`master` и только после
+успешных `test` и `lint`. Pull request в `develop`/`main` выполняет `test` и `lint`,
+чтобы не деплоить непроверенный код.
+
+### Secrets в GitHub
+
+В настройках репозитория (Settings → Secrets and variables → Actions) должны быть заданы:
+
+| Secret | Назначение |
+|---|---|
+| `SECRET_KEY` | Django SECRET_KEY для тестов |
+| `DOCKER_HUB_USERNAME` | логин Docker Hub |
+| `DOCKER_HUB_ACCESS_TOKEN` | токен Docker Hub |
+| `SERVER_HOST` | IP или домен сервера |
+| `SERVER_USER` | пользователь SSH |
+| `SSH_PRIVATE_KEY` | приватный SSH-ключ для деплоя |
+
+### Подготовка сервера
+
+- Установлены Docker и Docker Compose.
+- В `~/.ssh/authorized_keys` добавлен публичный ключ, соответствующий `SSH_PRIVATE_KEY`.
+- Проект размещён в `~/lms_backend`; там же лежит `.env` (в git не хранится).
+- Открыты порты `22` (SSH) и `80` (HTTP). Порты PostgreSQL и Redis наружу не публикуются.
+
+Файл `.env` на сервере должен содержать:
+
+```dotenv
+DEBUG=False
+SECRET_KEY=<случайная строка>
+ALLOWED_HOSTS=<IP-или-домен>,127.0.0.1,localhost
+
+DATABASE_NAME=<...>
+DATABASE_USER=<...>
+DATABASE_PASSWORD=<...>
+DATABASE_HOST=db
+DATABASE_PORT=5432
+
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+STRIPE_TEST_KEY=<...>
+STRIPE_CURRENCY=rub
+
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=<...>
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
+EMAIL_USE_SSL=False
+EMAIL_HOST_USER=<...>
+EMAIL_HOST_PASSWORD=<...>
+DEFAULT_FROM_EMAIL=noreply@lms.local
+```
+
+### Проверка после деплоя
+
+```bash
+docker compose ps
+curl -I http://<IP-или-домен>/                       # 200/302 → /docs/
+curl -I http://<IP-или-домен>/docs/                  # 200
+curl -I http://<IP-или-домен>/static/rest_framework/css/bootstrap.min.css  # 200
+```
+
+Порт `8000` снаружи должен быть недоступен: Gunicorn работает только внутри
+Docker-сети, а все запросы проходят через nginx.

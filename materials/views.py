@@ -7,8 +7,11 @@ from rest_framework.permissions import IsAuthenticated
 
 from materials.models import Course, Material
 from materials.paginators import MyPagination
-from materials.serializers import (CourseDetailSerializer, CourseSerializer,
-                                   MaterialSerializer)
+from materials.serializers import (
+    CourseDetailSerializer,
+    CourseSerializer,
+    MaterialSerializer,
+)
 from materials.tasks import send_course_update_notification
 from users.permissions import IsNotModerator, IsOwnerOrModerator, is_moderator
 
