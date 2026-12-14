@@ -21,9 +21,12 @@ jobs:
 
     - name: Run migrations
       env:
-        DATABASE_URL: postgres://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@localhost:5432/${{ env.POSTGRES_DB }}
-        REDIS_URL: redis://localhost:6379/0
-        SECRET_KEY: dummy-ci-secret-key-for-testing-only
+        DB_HOST: localhost          # <-- Имена должны совпадать с settings.py!
+        DB_PORT: 5432
+        DB_NAME: lmsbackend
+        DB_USER: postgres
+        DB_PASSWORD: 1010
+        SECRET_KEY: django-insecure-@u^*4r8b3r0_m6k+axc%&46@0#g)++sggp2o549dj5fl2#tg*b
         DEBUG: False
       run: python manage.py migrate
 
