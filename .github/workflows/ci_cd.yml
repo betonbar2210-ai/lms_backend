@@ -1,8 +1,15 @@
 name: Django CI/CD
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
 
 jobs:
+  # ============================================
+  # JOB 1: Тесты
+  # ============================================
   test:
     name: Run Tests
     runs-on: ubuntu-latest
@@ -47,12 +54,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # 🔥 КЛЮЧЕВОЙ ШАГ: создаём .env с ПРАВИЛЬНЫМИ именами переменных
       - name: Create .env file
         run: |
           cat > .env << EOF
           DEBUG=False
-          SECRET_KEY=django-insecure-test-key-for-ci-only-1234567890
+          SECRET_KEY=${{ secrets.SECRET_KEY }}
           DATABASE_NAME=lmsbackend
           DATABASE_USER=postgres
           DATABASE_PASSWORD=1010
@@ -60,8 +66,6 @@ jobs:
           DATABASE_PORT=5432
           REDIS_URL=redis://localhost:6379/0
           EOF
-          echo "✅ .env file created:"
-          cat .env
 
       - name: Run migrations
         env:
@@ -70,8 +74,7 @@ jobs:
           DATABASE_PASSWORD: 1010
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
-          SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
-          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
           DEBUG: False
         run: python manage.py migrate
 
@@ -82,49 +85,68 @@ jobs:
           DATABASE_PASSWORD: 1010
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
-          SECRET_KEY: django-insecure-test-key-for-ci-only-1234567890
-          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
           DEBUG: False
         run: python manage.py test
 
-  deploy:
-    name: Deploy to Production
-    needs: test
+  # ============================================
+  # JOB 2: Сборка Docker-образа и публикация в Docker Hub
+  # ============================================
+  build:
+    name: Build and Push Docker Image
+    needs: test  # Запускается только после успешных тестов
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
 
     steps:
-      - name: Checkout code
+      - name: Check out code
         uses: actions/checkout@v4
 
+      - name: Log in to Docker Hub
+        run: echo "${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}" | docker login -u "${{ secrets.DOCKER_HUB_USERNAME }}" --password-stdin
+
+      - name: Build Docker image
+        run: docker build -t ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }} .
+
+      - name: Tag as latest
+        run: docker tag ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }} ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+
+      - name: Push Docker image to Docker Hub
+        run: |
+          docker push ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:${{ github.sha }}
+          docker push ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+
+  # ============================================
+  # JOB 3: Деплой на сервер (скачивает готовый образ)
+  # ============================================
+  deploy:
+    name: Deploy to Production
+    needs: build  # Запускается только после успешной сборки
+    runs-on: ubuntu-latest
+
+    steps:
       - name: Deploy to server via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           password: ${{ secrets.SERVER_PASSWORD }}
-          port: ${{ secrets.SSH_PORT || 22 }}
+          port: 22
           script: |
-            cd ${{ secrets.PROJECT_PATH }}
-            git pull origin ${{ github.ref_name }}
-            
-            if [ ! -f .env ]; then
-              echo "DATABASE_NAME=${{ secrets.DATABASE_NAME }}" > .env
-              echo "DATABASE_USER=${{ secrets.DATABASE_USER }}" >> .env
-              echo "DATABASE_PASSWORD=${{ secrets.DATABASE_PASSWORD }}" >> .env
-              echo "SECRET_KEY=${{ secrets.SECRET_KEY }}" >> .env
-              echo "DEBUG=False" >> .env
-              echo "DATABASE_HOST=db" >> .env
-              echo "DATABASE_PORT=5432" >> .env
-            fi
-            
-            docker compose down
-            docker compose build --no-cache
-            docker compose up -d
-            
+            cd ~/lms_backend
+
+            # Логинимся в Docker Hub на сервере
+            echo "${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}" | docker login -u "${{ secrets.DOCKER_HUB_USERNAME }}" --password-stdin
+
+            # Скачиваем ГОТОВЫЙ образ (вместо сборки на сервере!)
+            docker pull ${{ secrets.DOCKER_HUB_USERNAME }}/lms_backend:latest
+
+            # Перезапускаем контейнеры с новым образом
+            docker-compose down
+            docker-compose up -d
+
             sleep 10
-            docker compose ps
-            docker compose exec -T web python manage.py migrate --noinput
-            docker compose exec -T web python manage.py collectstatic --noinput
-            
+            docker-compose ps
+            docker-compose exec -T web python manage.py migrate --noinput
+            docker-compose exec -T web python manage.py collectstatic --noinput
+
             echo "✅ Deployment completed successfully!"
